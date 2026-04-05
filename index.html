@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <title>NEON SURVIVOR - Action</title>
+    <style>
+        body { margin: 0; background: #050505; color: #00ffcc; font-family: 'Courier New', monospace; overflow: hidden; display: flex; justify-content: center; align-items: center; height: 100vh; }
+        #ui { position: absolute; top: 20px; left: 20px; pointer-events: none; }
+        canvas { border: 2px solid #00ffcc; box-shadow: 0 0 20px #00ffcc; cursor: crosshair; }
+        .stat { font-size: 20px; text-shadow: 0 0 5px #00ffcc; margin-bottom: 5px; }
+        #inventory { position: absolute; bottom: 20px; left: 20px; display: flex; gap: 10px; }
+        .slot { width: 40px; height: 40px; border: 1px solid #00ffcc; display: flex; align-items: center; justify-content: center; font-size: 12px; background: rgba(0, 255, 204, 0.1); }
+    </style>
+</head>
+<body>
+
+    <div id="ui">
+        <div class="stat">SCORE: <span id="score">0</span></div>
+        <div class="stat">HP: <span id="hp">100</span>%</div>
+        <div class="stat">LEVEL: <span id="lvl">1</span></div>
+    </div>
+
+    <div id="inventory">
+        <div class="slot" id="inv-1">-</div>
+        <div class="slot" id="inv-2">-</div>
+        <div class="slot" id="inv-3">-</div>
+    </div>
+
+    <canvas id="gameCanvas"></canvas>
+
+<script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    canvas.width = window.innerWidth - 50;
+    canvas.height = window.innerHeight - 50;
+
+    let score = 0;
+    let hp = 100;
+    let level = 1;
+    let gameActive = true;
+    let inventory = [];
+
+    const player = {
+        x: canvas.width / 2,
+        y: canvas.height / 2,
+        size: 20,
+        speed: 4,
+        color: '#00ffcc'
+    };
+
+    let enemies = [];
+    let bullets = [];
+    let particles = [];
+    let items = [];
+    const keys = {};
+
+    window.addEventListener('keydown', e => keys[e.code] = true);
+    window.addEventListener('keyup', e => keys[e.code] = false);
+    window.addEventListener('mousedown', shoot);
+
+    function shoot(e) {
+        if (!gameActive) return;
+        const angle = Math.atan2(e.clientY - player.y, e.clientX - player.x);
+        bullets.push({
+            x: player.x,
+            y: player.y,
+            vX: Math.cos(angle) * 8,
+            vY: Math.sin(angle) * 8,
+            size: 4
+        });
+    }
+
+    function spawnEnemy() {
+        if (Math.random() < 0.02 + (level * 0.005)) {
+            const edge = Math.floor(Math.random() * 4);
+            let x, y;
+            if (edge === 0) { x = Math.random() * canvas.width; y = -20; }
+            else if (edge === 1) { x = canvas.width + 20; y = Math.random() * canvas.height; }
+            else if (edge === 2) { x = Math.random() * canvas.width; y = canvas.height + 20; }
+            else { x = -20; y = Math.random() * canvas.height; }
+            
+            enemies.push({ x, y, size: 15, hp: 1 + Math.floor(level/2), speed: 1.5 + (Math.random() * level * 0.2) });
+        }
+    }
+
+    function spawnItem(x, y) {
+        if (Math.random() < 0.2) {
+            const types = ['Speed', 'Heal', 'Power'];
+            items.push({ x, y, type: types[Math.floor(Math.random() * types.length)], size: 10 });
+        }
+    }
+
+    function update() {
+        if (!gameActive) return;
+
+        // Bewegung
+        if (keys['KeyW'] && player.y > 0) player.y -= player.speed;
+        if (keys['KeyS'] && player.y < canvas.height) player.y += player.speed;
+        if (keys['KeyA'] && player.x > 0) player.x -= player.speed;
+        if (keys['KeyD'] && player.x < canvas.width) player.x += player.speed;
+
+        // Bullets
+        bullets.forEach((b, i) => {
+            b.x += b.vX; b.y += b.vY;
+            if (b.x < 0 || b.x > canvas.width || b.y < 0 || b.y > canvas.height) bullets.splice(i, 1);
+        });
+
+        // Gegner KI (Verfolgung)
+        enemies.forEach((en, ei) => {
+            const angle = Math.atan2(player.y - en.y, player.x - en.x);
+            en.x += Math.cos(angle) * en.speed;
+            en.y += Math.sin(angle) * en.speed;
+
+            // Kollision Spieler
+            const dist = Math.hypot(player.x - en.x, player.y - en.y);
+            if (dist < player.size) {
+                hp -= 0.5;
+                document.getElementById('hp').innerText = Math.max(0, Math.floor(hp));
+                if (hp <= 0) gameActive = false;
+            }
+
+            // Kollision Bullets
+            bullets.forEach((b, bi) => {
+                if (Math.hypot(b.x - en.x, b.y - en.y) < en.size) {
+                    en.hp--;
+                    bullets.splice(bi, 1);
+                    if (en.hp <= 0) {
+                        spawnItem(en.x, en.y);
+                        enemies.splice(ei, 1);
+                        score += 10;
+                        document.getElementById('score').innerText = score;
+                        if (score % 200 === 0) { level++; document.getElementById('lvl').innerText = level; }
+                    }
+                }
+            });
+        });
+
+        // Items einsammeln (Inventar)
+        items.forEach((it, ii) => {
+            if (Math.hypot(player.x - it.x, player.y - it.y) < 20) {
+                if (inventory.length < 3) {
+                    inventory.push(it.type);
+                    updateInventoryUI();
+                }
+                items.splice(ii, 1);
+            }
+        });
+
+        spawnEnemy();
+    }
+
+    function updateInventoryUI() {
+        for (let i = 1; i <= 3; i++) {
+            document.getElementById(`inv-${i}`).innerText = inventory[i-1] || '-';
+        }
+    }
+
+    function draw() {
+        ctx.fillStyle = 'rgba(5, 5, 5, 0.2)'; // Motion Blur Effekt
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        // Spieler
+        ctx.shadowBlur = 15; ctx.shadowColor = player.color;
+        ctx.fillStyle = player.color;
+        ctx.fillRect(player.x - 10, player.y - 10, 20, 20);
+
+        // Gegner
+        ctx.shadowColor = '#ff0055';
+        ctx.fillStyle = '#ff0055';
+        enemies.forEach(en => {
+            ctx.beginPath();
+            ctx.moveTo(en.x, en.y - 10);
+            ctx.lineTo(en.x + 10, en.y + 10);
+            ctx.lineTo(en.x - 10, en.y + 10);
+            ctx.fill();
+        });
+
+        // Bullets
+        ctx.shadowColor = '#ffff00';
+        ctx.fillStyle = '#ffff00';
+        bullets.forEach(b => ctx.fillRect(b.x, b.y, b.size, b.size));
+
+        // Items
+        ctx.shadowColor = '#ffffff';
+        items.forEach(it => {
+            ctx.fillStyle = it.type === 'Heal' ? '#00ff00' : '#ffffff';
+            ctx.beginPath(); ctx.arc(it.x, it.y, 5, 0, Math.PI*2); ctx.fill();
+        });
+
+        if (!gameActive) {
+            ctx.fillStyle = 'white';
+            ctx.font = '40px Courier New';
+            ctx.fillText('SYSTEM FAILURE', canvas.width/2 - 150, canvas.height/2);
+            ctx.font = '20px Courier New';
+            ctx.fillText('Score: ' + score, canvas.width/2 - 50, canvas.height/2 + 40);
+        }
+
+        requestAnimationFrame(() => { update(); draw(); });
+    }
+
+    draw();
+</script>
+</body>
+</html>
